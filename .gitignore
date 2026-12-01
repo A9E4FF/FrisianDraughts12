@@ -10,3 +10,5 @@ scan/tools/selfmatch
 scan/tools/obj/
 scan/tools/*.exe
 scan/gen_data/
+frisian12/movegen
+__pycache__/
