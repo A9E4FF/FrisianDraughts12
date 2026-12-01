@@ -324,6 +324,7 @@ std::string join_sorted_moves(const Board & b) {
 
 } // namespace fr
 
+#ifndef FR_NO_MAIN
 int main(int argc, char * argv[]) {
    if (argc < 3) {
       std::cerr << "usage: movegen perft N DEPTH | movegen check FILE\n";
@@ -367,3 +368,4 @@ int main(int argc, char * argv[]) {
    std::cerr << "unknown mode\n";
    return 2;
 }
+#endif // FR_NO_MAIN
