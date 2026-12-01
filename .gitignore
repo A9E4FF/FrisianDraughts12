@@ -12,3 +12,4 @@ scan/tools/*.exe
 scan/gen_data/
 frisian12/movegen
 __pycache__/
+scan72/data/
