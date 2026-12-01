@@ -11,29 +11,57 @@ namespace bit {
 
 // constants
 
-const Bit Squares    {0x7DF3EF9F7CFBE7DF}; // legal squares
-const Bit WM_Squares {0x7DF3EF9F7CFBE7C0};
-const Bit BM_Squares {0x01F3EF9F7CFBE7DF};
+// legal squares: the 72 dark squares of the 12x12 board, in the 77-slot layout
+const Bit Squares {square_bits()};
 
-const Bit Ranks_012 {0x000000000003E7DF};
-const Bit Ranks_345 {0x0000001F7CF80000};
-const Bit Ranks_678 {0x01F3EF8000000000};
-const Bit Ranks_123 {0x0000000000FBE7C0};
-const Bit Ranks_456 {0x00000F9F7C000000};
-const Bit Ranks_789 {0x7DF3E00000000000};
+// squares whose column lies in [lo, hi]: used to mask sideways (two-cell) steps
+// that would otherwise wrap into the next row (see common.cpp)
+constexpr u128 cols_bits (int lo, int hi) {
+   u128 m = 0;
+   for (int rk = 0; rk < 12; rk++) {
+      for (int fl = lo; fl <= hi; fl++) {
+         if (((rk + fl) & 1) != 0) m |= u128(1) << ((13 * rk) / 2 + fl / 2);
+      }
+   }
+   return m;
+}
+
+// squares whose row lies in [lo, hi]
+constexpr u128 rows_bits (int lo, int hi) {
+   u128 m = 0;
+   for (int rk = lo; rk <= hi; rk++) {
+      for (int fl = 0; fl < 12; fl++) {
+         if (((rk + fl) & 1) != 0) m |= u128(1) << ((13 * rk) / 2 + fl / 2);
+      }
+   }
+   return m;
+}
+
+// a source square s can step two cells to the right (K1 = +1) or left (-K1) and
+// step four cells (K2 = +2) when its column allows it:
+const Bit Right_K1 {cols_bits(0, 9)};  // c + 2 <= 11
+const Bit Left_K1  {cols_bits(2, 11)}; // c - 2 >= 0
+const Bit Right_K2 {cols_bits(0, 7)};  // c + 4 <= 11
+const Bit Left_K2  {cols_bits(4, 11)}; // c - 4 >= 0
+
+
+
+// the 72 squares form 12 rows of 6 in the layout; the rank masks come from bit::rank()
 
 // functions
 
 void init ();
 
-inline bool is_ok (uint64 b) { return (b & ~0x7DF3EF9F7CFBE7DF) == 0; }
+inline Bit rows (int lo, int hi) { return Bit(rows_bits(lo, hi)); }
 
-inline Bit bit (Square sq) { return Bit(uint64(1) << sq); }
+inline bool is_ok (Bit b) { return (u128(b) & ~u128(Squares)) == 0; }
+
+inline Bit bit (Square sq) { return Bit(u128(1) << sq); }
 
 inline bool has (Bit b, Square sq) { return (b & bit(sq)) != 0; }
-inline int  bit (Bit b, Square sq) { return (b >> sq) & 1; }
+inline int  bit (Bit b, Square sq) { return int((u128(b) >> sq) & 1); }
 
-inline bool is_incl (Bit b0, Bit b1) { return (b0 & ~b1) == 0; }
+inline bool is_incl (Bit b0, Bit b1) { return (u128(b0) & ~u128(b1)) == 0; }
 
 inline void set   (Bit & b, Square sq) { b |=  bit(sq); }
 inline void clear (Bit & b, Square sq) { b &= ~bit(sq); }
@@ -41,9 +69,9 @@ inline void clear (Bit & b, Square sq) { b &= ~bit(sq); }
 inline Bit add    (Bit b, Square sq) { assert(!has(b, sq)); return b ^ bit(sq); }
 inline Bit remove (Bit b, Square sq) { assert( has(b, sq)); return b ^ bit(sq); }
 
-inline Square first (Bit b) { assert(b != 0); return Square(ml::bit_first(b)); }
-inline Bit    rest  (Bit b) { assert(b != 0); return b & (b - 1); }
-inline int    count (Bit b) { return ml::bit_count(b); }
+inline Square first (Bit b) { assert(u128(b) != 0); return Square(ml::bit_first(u128(b))); }
+inline Bit    rest  (Bit b) { assert(u128(b) != 0); return Bit(u128(b) & (u128(b) - 1)); }
+inline int    count (Bit b) { return ml::bit_count(u128(b)); }
 
 Bit file (int fl);
 Bit rank (int rk);

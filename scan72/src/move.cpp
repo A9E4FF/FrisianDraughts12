@@ -25,22 +25,22 @@ static Bit amb (const List & list, Square from, Square to, const Pos & pos);
 Move make(Square from, Square to, Bit captured) {
    assert(!bit::has(captured, from));
    assert(!bit::has(captured, to));
-   return Move(uint64(bit::bit(from) | bit::bit(to) | captured));
+   return Move(u128(bit::bit(from) | bit::bit(to) | captured));
 }
 
 Square from(Move mv, const Pos & pos) {
-   Bit froms = pos.side(pos.turn()) & uint64(mv);
+   Bit froms = pos.side(pos.turn()) & u128(mv);
    return bit::first(froms);
 }
 
 Square to(Move mv, const Pos & pos) {
-   Bit tos = pos.empty() & uint64(mv);
-   if (tos == 0) tos = pos.side(pos.turn()) & uint64(mv); // to = from
+   Bit tos = pos.empty() & u128(mv);
+   if (tos == 0) tos = pos.side(pos.turn()) & u128(mv); // to = from
    return bit::first(tos);
 }
 
 Bit captured(Move mv, const Pos & pos) {
-   return pos.side(side_opp(pos.turn())) & uint64(mv);
+   return pos.side(side_opp(pos.turn())) & u128(mv);
 }
 
 Move_Index index(Move mv, const Pos & pos) { // mv can be None
@@ -48,7 +48,7 @@ Move_Index index(Move mv, const Pos & pos) { // mv can be None
    if (mv == None) {
       return Move_Index_None;
    } else {
-      return Move_Index((from(mv, pos) << 6) | (to(mv, pos) << 0));
+      return Move_Index(from(mv, pos) * Square_Size + to(mv, pos));
    }
 }
 

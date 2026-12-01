@@ -110,8 +110,8 @@ static void add_man_captures(List & list, const Pos & pos, Bit bd, Bit be, Bit f
 
    if (var::Variant == var::Frisian) {
       for (Square from : froms & (bd << L1) & (be << L2)) add_man_captures(list, pos, bd, be, from, -L1);
-      for (Square from : froms & (bd << K1) & (be << K2)) add_man_captures(list, pos, bd, be, from, -K1);
-      for (Square from : froms & (bd >> K1) & (be >> K2)) add_man_captures(list, pos, bd, be, from, +K1);
+      for (Square from : froms & bit::Left_K2 & (bd << K1) & (be << K2)) add_man_captures(list, pos, bd, be, from, -K1);
+      for (Square from : froms & bit::Right_K2 & (bd >> K1) & (be >> K2)) add_man_captures(list, pos, bd, be, from, +K1);
       for (Square from : froms & (bd >> L1) & (be >> L2)) add_man_captures(list, pos, bd, be, from, +L1);
    }
 }
@@ -189,114 +189,9 @@ static void add_king_captures_rec(List & list, const Pos & pos, Bit bd, Bit be, 
 }
 
 void add_sacs(List & list, const Pos & pos) {
-
-   Side atk = pos.turn();
-   Side def = side_opp(atk);
-
-   Bit mp = pos.man(atk);
-   Bit op = pos.side(def);
-   Bit e  = pos.empty();
-
-   if (pos.turn() == White) {
-
-      // init
-
-      uint64 strong = ((bit::file(1)             | bit::rank(Rank_Size - 2) | (mp >> I2)) & (mp >> I1) & (e << I1))
-                    | ((bit::file(File_Size - 2) | bit::rank(Rank_Size - 2) | (mp >> J2)) & (mp >> J1) & (e << J1));
-
-      uint64 weak = ((mp << J1) & (e << J2)) | ((mp << I1) & (e << I2))
-                  | ((mp >> I1) & (e >> I2)) | ((mp >> J1) & (e >> J2));
-
-      uint64 target = strong & ~weak;
-
-      uint64 pin = ((mp << J1) & (op << J2)) | ((mp << I1) & (op << I2))
-                 | ((mp >> I1) & (op >> I2)) | ((mp >> J1) & (op >> J2));
-
-      uint64 danger_i = ((op << I1) & (e >> I1)) | ((op >> I1) & (e << I1));
-      uint64 danger_j = ((op << J1) & (e >> J1)) | ((op >> J1) & (e << J1));
-
-      uint64 wi = 0;
-      uint64 wj = 0;
-
-      // exchange
-
-      wi |= (target >> I1) & (op << I1) & ~danger_j;
-      wj |= (target >> J1) & (op << J1) & ~danger_i;
-
-      wi |= ~(op << I1) & (op << J1) & ((e & target) >> J1);
-      wj |= ~(op << J1) & (op << I1) & ((e & target) >> I1);
-
-      wi |= ~(op << I1) & (op >> J1) & ((e & target) << J1);
-      wj |= ~(op << J1) & (op >> I1) & ((e & target) << I1);
-
-      // create opponent hole
-
-      uint64 opp_weak = ((op << I1) & (e  << I2)) | ((op << J1) & (e  << J2));
-      uint64 opp_pin  = ((op >> I1) & (mp >> I2)) | ((op >> J1) & (mp >> J2));
-
-      Bit opp_target = op & opp_weak & opp_pin;
-
-      wi |= ((mp & ~weak) >> I1) & (opp_target << I1) & ~danger_j;
-      wj |= ((mp & ~weak) >> J1) & (opp_target << J1) & ~danger_i;
-
-      // wrap up
-
-      wi &= ((mp & ~pin) >> I1) & e;
-      wj &= ((mp & ~pin) >> J1) & e;
-
-      add_moves_to(list, Bit(wi), -I1);
-      add_moves_to(list, Bit(wj), -J1);
-
-   } else { // Black
-
-      // init
-
-      uint64 strong = ((bit::file(1)             | bit::rank(1) | (mp << J2)) & (mp << J1) & (e >> J1))
-                    | ((bit::file(File_Size - 2) | bit::rank(1) | (mp << I2)) & (mp << I1) & (e >> I1));
-
-      uint64 weak = ((mp << J1) & (e << J2)) | ((mp << I1) & (e << I2))
-                  | ((mp >> I1) & (e >> I2)) | ((mp >> J1) & (e >> J2));
-
-      uint64 pin = ((mp << J1) & (op << J2)) | ((mp << I1) & (op << I2))
-                 | ((mp >> I1) & (op >> I2)) | ((mp >> J1) & (op >> J2));
-
-      uint64 danger_i = ((op >> I1) & (e << I1)) | ((op << I1) & (e >> I1));
-      uint64 danger_j = ((op >> J1) & (e << J1)) | ((op << J1) & (e >> J1));
-
-      uint64 bi = 0;
-      uint64 bj = 0;
-
-      // exchange
-
-      uint64 target = strong & ~weak;
-
-      bi |= (target << I1) & (op >> I1) & ~danger_j;
-      bj |= (target << J1) & (op >> J1) & ~danger_i;
-
-      bi |= ~(op >> I1) & (op >> J1) & ((e & target) << J1);
-      bj |= ~(op >> J1) & (op >> I1) & ((e & target) << I1);
-
-      bi |= ~(op >> I1) & (op << J1) & ((e & target) >> J1);
-      bj |= ~(op >> J1) & (op << I1) & ((e & target) >> I1);
-
-      // create opponent hole
-
-      uint64 opp_weak = ((op >> I1) & (e  >> I2)) | ((op >> J1) & (e  >> J2));
-      uint64 opp_pin  = ((op << I1) & (mp << I2)) | ((op << J1) & (mp << J2));
-
-      Bit opp_target = op & opp_weak & opp_pin;
-
-      bi |= ((mp & ~weak) << I1) & (opp_target >> I1) & ~danger_j;
-      bj |= ((mp & ~weak) << J1) & (opp_target >> J1) & ~danger_i;
-
-      // wrap up
-
-      bi &= ((mp & ~pin) << I1) & e;
-      bj &= ((mp & ~pin) << J1) & e;
-
-      add_moves_to(list, Bit(bi), +I1);
-      add_moves_to(list, Bit(bj), +J1);
-   }
+   // Killer draughts only: not supported by the 72-square port (the shift masks
+   // for the sacrifice patterns are 10x10 specific).
+   (void)list; (void)pos;
 }
 
 bool can_move(const Pos & pos, Side sd) {
@@ -366,14 +261,14 @@ static Bit contact_captures(const Pos & pos, Side sd) {
    Bit bd = pos.side(side_opp(sd));
    Bit be = pos.empty();
 
-   uint64 b = 0;
+   Bit b {};
 
    b |= ((bd << J1) & (be << J2)) | ((bd << I1) & (be << I2));
    b |= ((bd >> I1) & (be >> I2)) | ((bd >> J1) & (be >> J2));
 
    if (var::Variant == var::Frisian) {
-      b |= ((bd << L1) & (be << L2)) | ((bd << K1) & (be << K2));
-      b |= ((bd >> K1) & (be >> K2)) | ((bd >> L1) & (be >> L2));
+      b |= ((bd << L1) & (be << L2)) | (bit::Left_K2 & (bd << K1) & (be << K2));
+      b |= (bit::Right_K2 & (bd >> K1) & (be >> K2)) | ((bd >> L1) & (be >> L2));
    }
 
    return ba & b;

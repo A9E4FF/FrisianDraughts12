@@ -89,9 +89,13 @@ inline uint64 bit_mask (int n) { return bit(n) - 1; }
 #ifdef _MSC_VER
 inline int bit_first (uint64 b) { assert(b != 0); unsigned long i; _BitScanForward64(&i, b); return i; }
 inline int bit_count (uint64 b) { return int(__popcnt64(b)); }
+inline int bit_first (unsigned __int128 b) { uint64 lo = uint64(b); return lo ? bit_first(lo) : 64 + bit_first(uint64(b >> 64)); }
+inline int bit_count (unsigned __int128 b) { return bit_count(uint64(b)) + bit_count(uint64(b >> 64)); }
 #else
 inline int bit_first (uint64 b) { assert(b != 0); return __builtin_ctzll(b); }
 inline int bit_count (uint64 b) { return __builtin_popcountll(b); }
+inline int bit_first (unsigned __int128 b) { uint64 lo = uint64(b); return lo ? bit_first(lo) : 64 + bit_first(uint64(b >> 64)); }
+inline int bit_count (unsigned __int128 b) { return bit_count(uint64(b)) + bit_count(uint64(b >> 64)); }
 #endif
 
 // stream

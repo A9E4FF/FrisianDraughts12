@@ -145,9 +145,9 @@ uint64 List::move_order(Move mv, const Pos & pos) { // for opening book
 
    uint64 from = move::from(mv, pos);
    uint64 to   = move::to(mv, pos);
-   uint64 caps = move::captured(mv, pos);
+   Bit    caps = move::captured(mv, pos);
 
-   return (from << (64 - 6)) | (to << (64 - 12)) | (caps >> 12);
+   return (from << 56) | (to << 48) | uint64(u128(caps) & 0xFFFFFFFFFFFFull); // 10x10 book only
 }
 
 namespace list { // ###

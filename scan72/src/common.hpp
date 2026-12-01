@@ -10,16 +10,16 @@
 
 // constants
 
-const int File_Size {10};
-const int Rank_Size {10};
-const int Dense_Size {File_Size * Rank_Size / 2};
-const int Square_Size {63}; // 13x10 board
+const int File_Size {12};
+const int Rank_Size {12};
+const int Dense_Size {File_Size * Rank_Size / 2}; // 72 dark squares
+const int Square_Size {77}; // 13 slots per two rows, see common.cpp
 const int Dir_Size {8}; // HACK for Frisian draughts
 const int Side_Size {2};
 const int Piece_Size {2};
 const int Piece_Side_Size {4}; // excludes Empty #
 
-const int Move_Index_Size {1 << 12};
+const int Move_Index_Size {1 << 14}; // from * Square_Size + to, see move::index
 
 const int Stage_Size {300};
 
@@ -27,6 +27,8 @@ const std::string Engine_Name    {"Scan"};
 const std::string Engine_Version {"3.1"};
 
 // types
+
+using u128 = unsigned __int128;
 
 enum Square : int;
 
@@ -49,7 +51,7 @@ enum Piece_Side : int {
 };
 
 enum class Key  : uint64;
-enum class Move : uint64;
+enum class Move : u128;
 
 enum Move_Index : int { Move_Index_None = 0 };
 
@@ -61,18 +63,22 @@ class Bit {
 
 private:
 
-   uint64 m_bit {0};
+   u128 m_bit {0};
 
 public:
 
    Bit () = default;
-   explicit Bit (uint64 b) { assert((b & ~0x7DF3EF9F7CFBE7DF) == 0); m_bit = b; }
+   explicit Bit (u128 b) { m_bit = b; }
 
-   operator uint64 () const { return m_bit; }
+   explicit operator u128 () const { return m_bit; }
+   explicit operator bool () const { return m_bit != 0; }
 
-   void operator |= (Bit    b) { m_bit |= uint64(b); }
-   void operator &= (uint64 b) { m_bit &= b; }
-   void operator ^= (Bit    b) { m_bit ^= uint64(b); }
+   void operator |= (Bit b) { m_bit |= b.m_bit; }
+   void operator &= (Bit b) { m_bit &= b.m_bit; }
+   void operator ^= (Bit b) { m_bit ^= b.m_bit; }
+   void operator |= (u128 b) { m_bit |= b; }
+   void operator &= (u128 b) { m_bit &= b; }
+   void operator ^= (u128 b) { m_bit ^= b; }
 
    Bit begin () const { return *this; }
    Bit end   () const { return Bit(0); }
@@ -109,9 +115,31 @@ inline Score operator - (Score s0, Score s1) { return Score(int(s0) - int(s1)); 
 inline void operator += (Score & s0, Score s1) { s0 = s0 + s1; }
 inline void operator -= (Score & s0, Score s1) { s0 = s0 - s1; }
 
-inline Bit operator | (Bit b0, Bit    b1) { return Bit(uint64(b0) | uint64(b1)); }
-inline Bit operator & (Bit b0, uint64 b1) { return Bit(uint64(b0) & b1); }
-inline Bit operator ^ (Bit b0, Bit    b1) { return Bit(uint64(b0) ^ uint64(b1)); }
+inline Bit operator | (Bit b0, Bit b1) { return Bit(u128(b0) | u128(b1)); }
+inline Bit operator & (Bit b0, Bit b1) { return Bit(u128(b0) & u128(b1)); }
+inline Bit operator ^ (Bit b0, Bit b1) { return Bit(u128(b0) ^ u128(b1)); }
+// the legal squares: the 72 dark squares in the 77-slot layout (see common.cpp)
+constexpr u128 square_bits () {
+   u128 m = 0;
+   for (int rk = 0; rk < 12; rk++) {
+      for (int fl = 0; fl < 12; fl++) {
+         if (((rk + fl) & 1) != 0) m |= u128(1) << ((13 * rk) / 2 + fl / 2);
+      }
+   }
+   return m;
+}
+
+inline Bit operator ~ (Bit b) { return Bit(~u128(b) & square_bits()); }
+inline Bit operator & (Bit b0, u128 b1) { return Bit(u128(b0) & b1); }
+inline Bit operator | (Bit b0, u128 b1) { return Bit(u128(b0) | b1); }
+inline Bit operator & (u128 b0, Bit b1) { return Bit(b0 & u128(b1)); }
+inline Bit operator | (u128 b0, Bit b1) { return Bit(b0 | u128(b1)); }
+inline bool operator == (Bit b0, Bit b1) { return u128(b0) == u128(b1); }
+inline bool operator != (Bit b0, Bit b1) { return u128(b0) != u128(b1); }
+inline bool operator == (Bit b, int n) { assert(n == 0); return u128(b) == 0; }
+inline bool operator != (Bit b, int n) { assert(n == 0); return u128(b) != 0; }
+inline Bit operator << (Bit b, int n) { return Bit(u128(b) << n); }
+inline Bit operator >> (Bit b, int n) { return Bit(u128(b) >> n); }
 
 // functions
 
@@ -129,6 +157,7 @@ int    square_to_std   (Square sq);
 int    square_file     (Square sq);
 int    square_rank     (Square sq);
 Square square_opp      (Square sq);
+int    square_neighbor (int sq, int dir);
 
 int  square_rank         (Square sq, Side sd);
 bool square_is_promotion (Square sq, Side sd);

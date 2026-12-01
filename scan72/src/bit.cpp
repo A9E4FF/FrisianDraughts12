@@ -13,9 +13,9 @@ namespace bit {
 static Bit File[File_Size];
 static Bit Rank[Rank_Size];
 
-static Bit Capture_Mask[Square_Size][64];
-static Bit Beyond[Square_Size][64];
-static int Line_Inc[Square_Size][64];
+static Bit Capture_Mask[Square_Size][Square_Size];
+static Bit Beyond[Square_Size][Square_Size];
+static int Line_Inc[Square_Size][Square_Size];
 
 static Bit Man_Moves[Square_Size];
 static Bit King_Moves[Square_Size];
@@ -25,15 +25,15 @@ static Bit King_Captures[Square_Size];
 
 // prototypes
 
-static Bit ray_first (Square from, Inc inc);
-static Bit ray_last  (Square from, Inc inc);
-static Bit ray_all   (Square from, Inc inc);
+static Bit ray_first (Square from, int dir);
+static Bit ray_last  (Square from, int dir);
+static Bit ray_all   (Square from, int dir);
 
 // functions
 
 void init() {
 
-   static_assert(sizeof(Bit) == 8, "");
+   static_assert(sizeof(Bit) == 16, "");
 
    // files and ranks
 
@@ -46,61 +46,56 @@ void init() {
 
    for (Square from : Squares) {
 
-      Man_Captures[from]  = Bit(0);
-      King_Captures[from] = Bit(0);
+      Man_Captures[from]  = Bit(u128(0));
+      King_Captures[from] = Bit(u128(0));
 
       for (int dir = 0; dir < Dir_Size; dir++) {
 
          Inc inc = dir_inc(dir);
 
          if (dir < 4) {
-            Man_Moves[from]  |= ray_first(from, inc); // HACK: all directions
-            King_Moves[from] |= ray_all  (from, inc);
+            Man_Moves[from]  |= ray_first(from, dir); // HACK: all directions
+            King_Moves[from] |= ray_all  (from, dir);
          }
 
          if (dir < 4 || var::Variant == var::Frisian) {
-            Man_Captures[from]  |= ray_first(from, inc) & ~ray_last(from, inc);
-            King_Captures[from] |= ray_all  (from, inc) & ~ray_last(from, inc);
+            Man_Captures[from]  |= ray_first(from, dir) & ~ray_last(from, dir);
+            King_Captures[from] |= ray_all  (from, dir) & ~ray_last(from, dir);
          }
 
-         for (Square to : ray_all(from, inc)) {
-            Capture_Mask[from][to] = (ray_all(from, inc) & ~bit(to) & ~ray_all(to, inc)) | ray_first(to, inc);
-            Beyond[from][to]       = ray_all(to, inc);
+         for (Square to : ray_all(from, dir)) {
+            Capture_Mask[from][to] = (ray_all(from, dir) & ~bit(to) & ~ray_all(to, dir)) | ray_first(to, dir);
+            Beyond[from][to]       = ray_all(to, dir);
             Line_Inc[from][to]     = inc;
          }
       }
    }
 }
 
-static Bit ray_first(Square from, Inc inc) {
+// the squares along direction dir from `from`: the first one, the last one, all of them
+static Bit ray_first(Square from, int dir) {
    Bit b {};
-   if (square_is_ok(from + inc)) set(b, square_make(from + inc));
+   int sq = square_neighbor(from, dir);
+   if (sq >= 0) set(b, Square(sq));
    return b;
 }
 
-static Bit ray_last(Square from, Inc inc) {
-
+static Bit ray_last(Square from, int dir) {
    Bit b {};
-
-   if (square_is_ok(from + inc)) {
-
-      int sq = from + inc;
-      while (square_is_ok(sq + inc)) sq += inc;
-
-      set(b, square_make(sq));
+   int sq = square_neighbor(from, dir);
+   if (sq >= 0) {
+      int next = square_neighbor(sq, dir);
+      while (next >= 0) { sq = next; next = square_neighbor(sq, dir); }
+      set(b, Square(sq));
    }
-
    return b;
 }
 
-static Bit ray_all(Square from, Inc inc) {
-
+static Bit ray_all(Square from, int dir) {
    Bit b {};
-
-   for (int sq = from + inc; square_is_ok(sq); sq += inc) {
-      set(b, square_make(sq));
+   for (int sq = square_neighbor(from, dir); sq >= 0; sq = square_neighbor(sq, dir)) {
+      set(b, Square(sq));
    }
-
    return b;
 }
 

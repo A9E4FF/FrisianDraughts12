@@ -10,57 +10,51 @@
 
 // "constants"
 
-const int Square_Sparse[Dense_Size] {
-      0,  1,  2,  3,  4,
-    6,  7,  8,  9, 10,
-     13, 14, 15, 16, 17,
-   19, 20, 21, 22, 23,
-     26, 27, 28, 29, 30,
-   32, 33, 34, 35, 36,
-     39, 40, 41, 42, 43,
-   45, 46, 47, 48, 49,
-     52, 53, 54, 55, 56,
-   58, 59, 60, 61, 62,
-};
+// Square layout for 12x12 Frisian draughts.  A dark square (r, c), with
+// (r + c) odd, has index floor(13 r / 2) + c / 2 in 0..76 (77 slots, 72 used).
+// Every diagonal step changes the index by +-6 or +-7 and every orthogonal
+// (two-cell) step by +-1 or +-13, so the shift-based move generator keeps its
+// fixed increments.  Shifts across the right edge can alias to the next row,
+// so generators must mask their sources (see bit::valid).
 
-const int Square_Dense[Square_Size] {
-      0,  1,  2,  3,  4, -1,
-    5,  6,  7,  8,  9, -1, -1,
-     10, 11, 12, 13, 14, -1,
-   15, 16, 17, 18, 19, -1, -1,
-     20, 21, 22, 23, 24, -1,
-   25, 26, 27, 28, 29, -1, -1,
-     30, 31, 32, 33, 34, -1,
-   35, 36, 37, 38, 39, -1, -1,
-     40, 41, 42, 43, 44, -1,
-   45, 46, 47, 48, 49,
-};
+int Square_Sparse[Dense_Size];   // dense (row-major, 0..71) -> square index
+int Square_Dense[Square_Size];   // square index -> dense, or -1 for a gap
+int Square_File[Square_Size];
+int Square_Rank[Square_Size];
+static int Square_Row[Square_Size];
+static int Square_Col[Square_Size];
 
-const int Square_File[Square_Size] {
-      1,  3,  5,  7,  9, -1,
-    0,  2,  4,  6,  8, -1, -1,
-      1,  3,  5,  7,  9, -1,
-    0,  2,  4,  6,  8, -1, -1,
-      1,  3,  5,  7,  9, -1,
-    0,  2,  4,  6,  8, -1, -1,
-      1,  3,  5,  7,  9, -1,
-    0,  2,  4,  6,  8, -1, -1,
-      1,  3,  5,  7,  9, -1,
-    0,  2,  4,  6,  8,
-};
+static int square_index_of(int rk, int fl) { return (13 * rk) / 2 + fl / 2; }
 
-const int Square_Rank[Square_Size] {
-      0,  0,  0,  0,  0, -1,
-    1,  1,  1,  1,  1, -1, -1,
-      2,  2,  2,  2,  2, -1,
-    3,  3,  3,  3,  3, -1, -1,
-      4,  4,  4,  4,  4, -1,
-    5,  5,  5,  5,  5, -1, -1,
-      6,  6,  6,  6,  6, -1,
-    7,  7,  7,  7,  7, -1, -1,
-      8,  8,  8,  8,  8, -1,
-    9,  9,  9,  9,  9,
-};
+static bool layout_init() {
+   for (int i = 0; i < Square_Size; i++) {
+      Square_Dense[i] = -1;
+      Square_File[i] = -1;
+      Square_Rank[i] = -1;
+   }
+   int dense = 0;
+   for (int rk = 0; rk < Rank_Size; rk++) {
+      for (int fl = 0; fl < File_Size; fl++) {
+         if (((rk + fl) & 1) == 0) continue; // light square
+         int sq = square_index_of(rk, fl);
+         Square_Sparse[dense] = sq;
+         Square_Dense[sq] = dense;
+         Square_File[sq] = fl;
+         Square_Rank[sq] = rk;
+         Square_Row[sq] = rk;
+         Square_Col[sq] = fl;
+         dense++;
+      }
+   }
+   assert(dense == Dense_Size);
+   return true;
+}
+
+static const bool Layout_Ready = layout_init();
+
+// geometric steps: diagonal (+-1, +-1), orthogonal to the next dark square (+-2, 0) and (0, +-2)
+const int Dir_DR[Dir_Size] {-1, -1,  1,  1, -2,  0, 0, 2};
+const int Dir_DC[Dir_Size] {-1,  1, -1,  1,  0, -2, 2, 0};
 
 const Inc Dir_Inc[Dir_Size] {
    -J1, -I1, +I1, +J1,
@@ -89,8 +83,7 @@ bool square_is_dark(int fl, int rk) {
 
 Square square_make(int fl, int rk) {
    assert(square_is_ok(fl, rk));
-   int dense = (rk * File_Size + fl) / 2;
-   return square_sparse(dense);
+   return Square(square_index_of(rk, fl));
 }
 
 Square square_make(int sq) {
@@ -105,6 +98,15 @@ Square square_sparse(int dense) {
 
 int square_dense(Square sq) {
    return Square_Dense[sq];
+}
+
+// the neighbour in direction dir (one geometric step), or -1 if off the board
+int square_neighbor(int sq, int dir) {
+   assert(dir >= 0 && dir < Dir_Size);
+   int r = Square_Row[sq] + Dir_DR[dir];
+   int c = Square_Col[sq] + Dir_DC[dir];
+   if (r < 0 || r >= Rank_Size || c < 0 || c >= File_Size) return -1;
+   return square_index_of(r, c);
 }
 
 Square square_from_std(int std) { // used for input
@@ -127,8 +129,7 @@ int square_rank(Square sq) {
 }
 
 Square square_opp(Square sq) {
-   assert(square_sparse(0) == 0);
-   return square_make((Square_Size - 1) - sq);
+   return square_make(File_Size - 1 - square_file(sq), Rank_Size - 1 - square_rank(sq));
 }
 
 int square_rank(Square sq, Side sd) {

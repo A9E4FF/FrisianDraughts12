@@ -23,8 +23,8 @@ Pos::Pos(Side turn, Bit wm, Bit bm, Bit wk, Bit bk)
 {
    assert(bit::count(wm | bm | wk | bk) == bit::count(wm) + bit::count(bm) + bit::count(wk) + bit::count(bk)); // all disjoint?
 
-   assert(bit::is_incl(wm, bit::WM_Squares));
-   assert(bit::is_incl(bm, bit::BM_Squares));
+   assert(bit::is_incl(wm, bit::Squares));
+   assert(bit::is_incl(bm, bit::Squares));
 }
 
 Pos::Pos(Bit man, Bit king, Bit white, Bit black, Bit all, Side turn) {
@@ -32,8 +32,8 @@ Pos::Pos(Bit man, Bit king, Bit white, Bit black, Bit all, Side turn) {
    assert((man ^ king) == all);
    assert((white ^ black) == all);
 
-   assert(bit::is_incl(man & white, bit::WM_Squares));
-   assert(bit::is_incl(man & black, bit::BM_Squares));
+   assert(bit::is_incl(man & white, bit::Squares));
+   assert(bit::is_incl(man & black, bit::Squares));
 
    Bit side[Side_Size] { white, black }; // for debug
    assert(side[side_opp(turn)] != 0);
@@ -189,65 +189,21 @@ using fun_t = int (Piece pc, Side sd, Square sq);
 
 // constants
 
-const int Table_Bit  {18};
-const int Table_Size {1 << Table_Bit};
-const int Table_Mask {Table_Size - 1};
 
 // variables
 
 Pos Start;
 
-static int Tempo_Ranks_123[Table_Size];
-static int Tempo_Ranks_456[Table_Size];
-static int Tempo_Ranks_789[Table_Size];
-
-static int Tempo_Ranks_012[Table_Size];
-static int Tempo_Ranks_345[Table_Size];
-static int Tempo_Ranks_678[Table_Size];
-
-static int Skew_Ranks_123[Table_Size];
-static int Skew_Ranks_456[Table_Size];
-static int Skew_Ranks_789[Table_Size];
-
-static int Skew_Ranks_012[Table_Size];
-static int Skew_Ranks_345[Table_Size];
-static int Skew_Ranks_678[Table_Size];
-
 // prototypes
 
-static int table_val (fun_t f, Piece pc, Side sd, int index, int offset);
-
-static int tempo (Piece pc, Side sd, Square sq);
-static int skew  (Piece pc, Side sd, Square sq);
 
 // functions
 
 void init() {
 
-   // starting position
+   // starting position: 5 rows of men each side on the 12x12 board (30 men each)
 
-   Start = Pos(White, Bit(0x7DF3EF8000000000), Bit(0x0000000000FBE7DF), Bit(0), Bit(0));
-
-   // men tables
-
-   for (int index = 0; index < Table_Size; index++) {
-
-      Tempo_Ranks_123[index] = table_val(tempo, Man, White, index,  6);
-      Tempo_Ranks_456[index] = table_val(tempo, Man, White, index, 26);
-      Tempo_Ranks_789[index] = table_val(tempo, Man, White, index, 45);
-
-      Tempo_Ranks_012[index] = table_val(tempo, Man, Black, index,  0);
-      Tempo_Ranks_345[index] = table_val(tempo, Man, Black, index, 19);
-      Tempo_Ranks_678[index] = table_val(tempo, Man, Black, index, 39);
-
-      Skew_Ranks_123[index]  = table_val(skew,  Man, White, index,  6);
-      Skew_Ranks_456[index]  = table_val(skew,  Man, White, index, 26);
-      Skew_Ranks_789[index]  = table_val(skew,  Man, White, index, 45);
-
-      Skew_Ranks_012[index]  = table_val(skew,  Man, Black, index,  0);
-      Skew_Ranks_345[index]  = table_val(skew,  Man, Black, index, 19);
-      Skew_Ranks_678[index]  = table_val(skew,  Man, Black, index, 39);
-   }
+   Start = Pos(White, bit::rows(7, 11), bit::rows(0, 4), Bit(u128(0)), Bit(u128(0)));
 }
 
 bool is_end(const Pos & pos) {
@@ -280,58 +236,20 @@ Piece_Side piece_side(const Pos & pos, Square sq) {
 
 int tempo(const Pos & pos) {
 
+   // advancement of the men, in rows; the 10x10 rank tables are not used on the 72-square board
    int tempo = 0;
 
-   tempo += Tempo_Ranks_123[(pos.wm() >>  6) & Table_Mask];
-   tempo += Tempo_Ranks_456[(pos.wm() >> 26) & Table_Mask];
-   tempo += Tempo_Ranks_789[(pos.wm() >> 45) & Table_Mask];
+   for (Square sq : pos.wm()) tempo += (Rank_Size - 1) - square_rank(sq);
+   for (Square sq : pos.bm()) tempo += square_rank(sq);
 
-   tempo += Tempo_Ranks_012[(pos.bm() >>  0) & Table_Mask];
-   tempo += Tempo_Ranks_345[(pos.bm() >> 19) & Table_Mask];
-   tempo += Tempo_Ranks_678[(pos.bm() >> 39) & Table_Mask];
-
-   return tempo;
+   return tempo / 6;
 }
 
 int skew(const Pos & pos, Side sd) {
 
-   int skew = 0;
-
-   if (sd == White) {
-      skew += Skew_Ranks_123[(pos.wm() >>  6) & Table_Mask];
-      skew += Skew_Ranks_456[(pos.wm() >> 26) & Table_Mask];
-      skew += Skew_Ranks_789[(pos.wm() >> 45) & Table_Mask];
-   } else {
-      skew += Skew_Ranks_012[(pos.bm() >>  0) & Table_Mask];
-      skew += Skew_Ranks_345[(pos.bm() >> 19) & Table_Mask];
-      skew += Skew_Ranks_678[(pos.bm() >> 39) & Table_Mask];
-   }
-
-   return skew;
-}
-
-static int tempo(Piece pc, Side sd, Square sq) { // pc for debug
-   assert(pc == Man);
-   return (Rank_Size - 1) - square_rank(sq, sd);
-}
-
-static int skew(Piece pc, Side /* sd */, Square sq) { // pc for debug
-   assert(pc == Man);
-   return square_file(sq) * 2 - (File_Size - 1);
-}
-
-static int table_val(fun_t f, Piece pc, Side sd, int index, int offset) {
-
-   assert(index >= 0 && index < Table_Size);
-   assert(square_is_ok(offset));
-
-   int val = 0;
-
-   for (Square sq : bit::Squares & (uint64(index) << offset)) {
-      val += f(pc, sd, sq);
-   }
-
-   return val;
+   // skew (file position of the men) is not used by the material evaluation
+   (void)pos; (void)sd;
+   return 0;
 }
 
 void disp(const Pos & pos) {

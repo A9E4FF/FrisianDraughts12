@@ -157,8 +157,8 @@ static Pos pos_from_pieces(Side turn, Bit wm, Bit bm, Bit wk, Bit bk) {
 
    if (bit::count(wm | bm | wk | bk) != bit::count(wm) + bit::count(bm) + bit::count(wk) + bit::count(bk)) throw Bad_Input(); // all disjoint?
 
-   if (!bit::is_incl(wm, bit::WM_Squares)) throw Bad_Input();
-   if (!bit::is_incl(bm, bit::BM_Squares)) throw Bad_Input();
+   if (!bit::is_incl(wm, bit::Squares)) throw Bad_Input();
+   if (!bit::is_incl(bm, bit::Squares)) throw Bad_Input();
 
    Bit side[Side_Size] { wm | wk, bm | bk };
    if (side[side_opp(turn)] == 0) throw Bad_Input();
