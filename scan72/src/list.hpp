@@ -15,7 +15,7 @@ class List {
 
 private:
 
-   static const int Size {128};
+   static const int Size {256}; // 12x12: kings have longer rays, 128 was exceeded
 
    int m_capture_score {0};
    int m_size {0};
@@ -30,7 +30,7 @@ public:
    void operator = (const List & list) { copy(list); }
 
    void clear ()        { m_capture_score = 0; m_size = 0; }
-   void add   (Move mv) { assert(m_size < Size); m_move[m_size++] = mv; }
+   void add   (Move mv) { assert(m_size < Size); if (m_size < Size) m_move[m_size++] = mv; } // never overrun the array
 
    void add_move    (Square from, Square to);
    void add_capture (Square from, Square to, Bit caps, const Pos & pos, int king);

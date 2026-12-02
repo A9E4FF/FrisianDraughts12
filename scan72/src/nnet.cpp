@@ -1,13 +1,9 @@
-// Summed-vector evaluation: features and forward pass.  See nnet.hpp.
+// Summed-vector evaluation for 12x12: features and forward pass.  See nnet.hpp.
 
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <new>
-
-#if defined(__BMI2__)
-#include <immintrin.h>
-#endif
 
 #include "nnet.hpp"
 
@@ -15,50 +11,28 @@ namespace nn {
 
 namespace {
 
-// Scan's sparse layout (see common.cpp): dense square 0..49 -> bit position
-const int Sparse[50] {
-    0,  1,  2,  3,  4,
-    6,  7,  8,  9, 10,
-   13, 14, 15, 16, 17,
-   19, 20, 21, 22, 23,
-   26, 27, 28, 29, 30,
-   32, 33, 34, 35, 36,
-   39, 40, 41, 42, 43,
-   45, 46, 47, 48, 49,
-   52, 53, 54, 55, 56,
-   58, 59, 60, 61, 62,
-};
-
-int  Dense[64];                                 // bit position -> dense square (-1 if none)
+int  Window_Row[Windows];                       // start row and file of each window
+int  Window_Col[Windows];
 int  Window_Square[Windows][Squares];           // view-dense squares of each window, increasing
 int  Bit_Pos[2][Windows][Squares];              // [turn][window][k] -> bit position in the real position
+int  Dense_Of_Bit[80];                          // bit position -> dense square (-1 if none)
 int  Pow3[Squares];
-uint64_t Window_Mask[2][Windows];               // [turn][window] -> bits of the window squares in the real position
-int  Tri[256];                                  // 8 bits -> sum of 3^k for the set bits
-uint8_t Rev8[256];                              // bit reversal of a byte
-uint64_t Promo_Mask[2][2];                      // [turn][0 own men / 1 opponent men] -> bits of the squares one or two steps from promotion
-int  Promo_Id[2][64];                           // [turn][bit position] -> feature id (own: 0..9, opponent: 10..19)
+u128 Promo_Mask[2][2];                          // [turn][0 own men / 1 opponent men] -> bits of the squares one or two steps from promotion
+int  Promo_Id[2][80];                           // [turn][bit position] -> feature id (own: 0..11, opponent: 12..23)
 bool Ready = false;
 
-inline int popcount (uint64_t b) {
-#if defined(__GNUC__) || defined(__clang__)
-   return __builtin_popcountll(b);
-#else
-   int n = 0;
-   while (b) { b &= b - 1; n++; }
-   return n;
-#endif
+inline int bit_of_dense (int d) { return (13 * (d / 6)) / 2 + d % 6; }
+
+inline int popcount (u128 b) {
+   return __builtin_popcountll((uint64_t) b) + __builtin_popcountll((uint64_t) (b >> 64));
 }
 
-inline int lowest (uint64_t b) {
-#if defined(__GNUC__) || defined(__clang__)
-   return __builtin_ctzll(b);
-#else
-   int n = 0;
-   while (!((b >> n) & 1)) n++;
-   return n;
-#endif
+inline int lowest (u128 b) {
+   uint64_t lo = (uint64_t) b;
+   return lo != 0 ? __builtin_ctzll(lo) : 64 + __builtin_ctzll((uint64_t) (b >> 64));
 }
+
+inline int bit_at (u128 b, int pos) { return (int) ((b >> pos) & 1); }
 
 } // namespace
 
@@ -66,122 +40,103 @@ void init() {
 
    if (Ready) return;
 
-   for (int i = 0; i < 64; i++) Dense[i] = -1;
-   for (int d = 0; d < 50; d++) Dense[Sparse[d]] = d;
+   for (int i = 0; i < 80; i++) Dense_Of_Bit[i] = -1;
+   for (int d = 0; d < Board; d++) Dense_Of_Bit[bit_of_dense(d)] = d;
 
    Pow3[0] = 1;
    for (int k = 1; k < Squares; k++) Pow3[k] = Pow3[k - 1] * 3;
 
-   // 3x3 grid of 4x4 windows with stride 3: rows 0-3, 3-6, 6-9 and the same for the files
-   for (int wr = 0; wr < 3; wr++) {
-      for (int wc = 0; wc < 3; wc++) {
-         int w = wr * 3 + wc;
-         int n = 0;
-         for (int d = 0; d < 50; d++) {
-            int row = d / 5;
-            int col = 2 * (d % 5) + ((row % 2 == 0) ? 1 : 0);
-            if (row >= 3 * wr && row <= 3 * wr + 3 && col >= 3 * wc && col <= 3 * wc + 3) {
-               Window_Square[w][n++] = d;
-            }
+   // windows: 3x3 grid at stride 4 (starts 0, 4, 8), then 2x2 grid shifted by 2 (starts 2, 6)
+   int w = 0;
+   for (int wr = 0; wr < 3; wr++) for (int wc = 0; wc < 3; wc++, w++) { Window_Row[w] = 4 * wr; Window_Col[w] = 4 * wc; }
+   for (int wr = 0; wr < 2; wr++) for (int wc = 0; wc < 2; wc++, w++) { Window_Row[w] = 2 + 4 * wr; Window_Col[w] = 2 + 4 * wc; }
+
+   for (int x = 0; x < Windows; x++) {
+      int n = 0;
+      for (int d = 0; d < Board; d++) {
+         int row = d / 6;
+         int col = 2 * (d % 6) + ((row % 2 == 0) ? 1 : 0);
+         if (row >= Window_Row[x] && row <= Window_Row[x] + 3 && col >= Window_Col[x] && col <= Window_Col[x] + 3) {
+            if (n < Squares) Window_Square[x][n] = d;
+            n++;
          }
-         if (n != Squares) std::fprintf(stderr, "nnet: window %d has %d squares\n", w, n);
       }
+      if (n != Squares) std::fprintf(stderr, "nnet: window %d has %d squares\n", x, n);
    }
 
    for (int turn = 0; turn < 2; turn++) {
-      for (int w = 0; w < Windows; w++) {
+      for (int x = 0; x < Windows; x++) {
          for (int k = 0; k < Squares; k++) {
-            int view = Window_Square[w][k];
-            int real = (turn == 0) ? view : 49 - view;
-            Bit_Pos[turn][w][k] = Sparse[real];
+            int view = Window_Square[x][k];
+            int real = (turn == 0) ? view : (Board - 1) - view;
+            Bit_Pos[turn][x][k] = bit_of_dense(real);
          }
       }
    }
 
    for (int turn = 0; turn < 2; turn++) {
-      for (int w = 0; w < Windows; w++) {
-         Window_Mask[turn][w] = 0;
-         for (int k = 0; k < Squares; k++) Window_Mask[turn][w] |= uint64_t(1) << Bit_Pos[turn][w][k];
-      }
-   }
-
-   for (int x = 0; x < 256; x++) {
-      Tri[x] = 0;
-      int r = 0;
-      for (int k = 0; k < 8; k++) {
-         if ((x >> k) & 1) { Tri[x] += Pow3[k]; r |= 1 << (7 - k); }
-      }
-      Rev8[x] = (uint8_t) r;
-   }
-
-   for (int turn = 0; turn < 2; turn++) {
-      for (int i = 0; i < 64; i++) Promo_Id[turn][i] = -1;
+      for (int i = 0; i < 80; i++) Promo_Id[turn][i] = -1;
       Promo_Mask[turn][0] = Promo_Mask[turn][1] = 0;
-      for (int view = 5; view <= 14; view++) {
-         int real = (turn == 0) ? view : 49 - view;
-         Promo_Mask[turn][0] |= uint64_t(1) << Sparse[real];
-         Promo_Id[turn][Sparse[real]] = view - 5;
+      for (int view = 6; view <= 17; view++) {          // rows 1 and 2 of the view: own men one or two steps from promotion
+         int real = (turn == 0) ? view : (Board - 1) - view;
+         Promo_Mask[turn][0] |= (u128) 1 << bit_of_dense(real);
+         Promo_Id[turn][bit_of_dense(real)] = view - 6;
       }
-      for (int view = 35; view <= 44; view++) {
-         int real = (turn == 0) ? view : 49 - view;
-         Promo_Mask[turn][1] |= uint64_t(1) << Sparse[real];
-         Promo_Id[turn][Sparse[real]] = 10 + (view - 35);
+      for (int view = 54; view <= 65; view++) {         // rows 9 and 10: opponent men one or two steps from promotion
+         int real = (turn == 0) ? view : (Board - 1) - view;
+         Promo_Mask[turn][1] |= (u128) 1 << bit_of_dense(real);
+         Promo_Id[turn][bit_of_dense(real)] = 12 + (view - 54);
       }
    }
 
    Ready = true;
 }
 
+int window_square(int w, int k) { return Window_Square[w][k]; }
+int window_start_row(int w) { return Window_Row[w]; }
+int window_start_col(int w) { return Window_Col[w]; }
+
 void extract(const RawPos & p, Features & f) {
 
    const int t = p.turn;
 
-   const uint64_t own_man = (t == 0) ? p.wm : p.bm;
-   const uint64_t opp_man = (t == 0) ? p.bm : p.wm;
-   const uint64_t own_king = (t == 0) ? p.wk : p.bk;
-   const uint64_t opp_king = (t == 0) ? p.bk : p.wk;
-
-   // windows: 8 own-man bits and 8 opponent-man bits per window, in the order of the window squares
+   const u128 own_man = (t == 0) ? p.wm : p.bm;
+   const u128 opp_man = (t == 0) ? p.bm : p.wm;
+   const u128 own_king = (t == 0) ? p.wk : p.bk;
+   const u128 opp_king = (t == 0) ? p.bk : p.wk;
 
    for (int w = 0; w < Windows; w++) {
-#if defined(__BMI2__)
-      unsigned own = (unsigned) _pext_u64(own_man, Window_Mask[t][w]);
-      unsigned opp = (unsigned) _pext_u64(opp_man, Window_Mask[t][w]);
-      if (t != 0) { own = Rev8[own]; opp = Rev8[opp]; } // real bit order is the reverse of the view order
-      f.window[w] = Tri[own] + 2 * Tri[opp];
-#else
       int index = 0;
       for (int k = 0; k < Squares; k++) {
          int bp = Bit_Pos[t][w][k];
-         int digit = int((own_man >> bp) & 1) + 2 * int((opp_man >> bp) & 1);
+         int digit = bit_at(own_man, bp) + 2 * bit_at(opp_man, bp);
          index += digit * Pow3[k];
       }
       f.window[w] = index;
-#endif
    }
 
    // kings
 
    f.nk = 0;
 
-   for (uint64_t b = own_king; b != 0; b &= b - 1) {
-      int d = Dense[lowest(b)];
-      int view = (t == 0) ? d : 49 - d;
+   for (u128 b = own_king; b != 0; b &= b - 1) {
+      int d = Dense_Of_Bit[lowest(b)];
+      int view = (t == 0) ? d : (Board - 1) - d;
       f.king[f.nk++] = view;
    }
 
-   for (uint64_t b = opp_king; b != 0; b &= b - 1) {
-      int d = Dense[lowest(b)];
-      int view = (t == 0) ? d : 49 - d;
-      f.king[f.nk++] = 50 + view;
+   for (u128 b = opp_king; b != 0; b &= b - 1) {
+      int d = Dense_Of_Bit[lowest(b)];
+      int view = (t == 0) ? d : (Board - 1) - d;
+      f.king[f.nk++] = Board + view;
    }
 
    // men about to promote
 
    f.np = 0;
 
-   for (uint64_t b = own_man & Promo_Mask[t][0]; b != 0; b &= b - 1) f.promo[f.np++] = Promo_Id[t][lowest(b)];
-   for (uint64_t b = opp_man & Promo_Mask[t][1]; b != 0; b &= b - 1) f.promo[f.np++] = Promo_Id[t][lowest(b)];
+   for (u128 b = own_man & Promo_Mask[t][0]; b != 0; b &= b - 1) f.promo[f.np++] = Promo_Id[t][lowest(b)];
+   for (u128 b = opp_man & Promo_Mask[t][1]; b != 0; b &= b - 1) f.promo[f.np++] = Promo_Id[t][lowest(b)];
 
    // material
 
@@ -247,7 +202,7 @@ void net_init_material(Net & net) {
    }
 }
 
-static const char Magic[8] = {'F', 'N', 'E', 'T', '0', '0', '0', '1'};
+static const char Magic[8] = {'F', 'N', 'E', 'T', '1', '2', '0', '1'};
 
 bool net_save(const Net & net, const std::string & file_name) {
 
@@ -271,7 +226,7 @@ bool net_load(Net & net, const std::string & file_name, std::string & error) {
    int32_t dims[4];
 
    bool ok = std::fread(magic, 1, 8, f) == 8 && std::memcmp(magic, Magic, 8) == 0;
-   if (!ok) { std::fclose(f); error = "\"" + file_name + "\" is not an evaluation file"; return false; }
+   if (!ok) { std::fclose(f); error = "\"" + file_name + "\" is not a 12x12 evaluation file"; return false; }
 
    ok = std::fread(dims, sizeof(int32_t), 4, f) == 4
      && dims[0] == H && dims[1] == Windows && dims[2] == Configs && dims[3] == Mat_Size;

@@ -1,26 +1,24 @@
 #ifndef NNET_HPP
 #define NNET_HPP
 
-// Summed-vector evaluation for Frisian draughts.
+// Summed-vector evaluation for 12x12 Frisian draughts (72 squares).
 //
-// Idea (own implementation, described on the World Draughts Forum for AnaDam):
-// instead of adding one value per pattern block, every block yields a small
-// vector; the vectors are summed and one non-linear layer turns the sum into
-// the score.  That is a small network on top of pattern tables.
+// Same idea as the 10x10 net (see scan/src/nnet.hpp): every block of squares yields a
+// small vector, the vectors are summed, a clipped ReLU and a dot product give the score.
 //
-//   - 9 overlapping 4x4 windows (8 dark squares each, 3^8 = 6561 states:
-//     empty / own man / opponent man) -> one vector of H values per state
+//   - 13 overlapping 4x4 windows (8 dark squares each, 3^8 = 6561 states:
+//     empty / own man / opponent man): a 3x3 grid at stride 4 (rows and files 0-3, 4-7, 8-11)
+//     plus a 2x2 grid shifted by 2 (rows and files 2-5, 6-9)
 //   - kings are an extra input: one vector per (own/opponent king, square)
 //   - S = bias + sum of those vectors;  a = clip(S, 0, 1)
 //   - score = o . a + material[(own men, own kings, opp men, opp kings)]
 //           + king-restriction term + men-about-to-promote term
 //
-// Everything is seen from the side to move ("own" = side to move; the board is
-// turned round when Black is to move), so one set of tables serves both
-// colours.  The score is for the side to move, in units of one man.
+// Everything is seen from the side to move ("own" = side to move; the board is turned
+// round when Black is to move).  The score is for the side to move, in units of one man.
 //
-// This header is shared by the engine and the trainer: it knows nothing about
-// the rest of Scan.  Bit positions refer to Scan's sparse board layout.
+// This header does not depend on the rest of Scan.  Bit positions refer to the 77-slot layout
+// of scan72: dense square d (row-major, 0..71) has bit floor(13 * (d / 6) / 2) + d % 6.
 
 #include <cstdint>
 #include <string>
@@ -28,25 +26,28 @@
 
 namespace nn {
 
+typedef unsigned __int128 u128;
+
 // sizes
 
 const int H        = 32;             // vector size
-const int Windows  = 9;
+const int Windows  = 13;
 const int Squares  = 8;              // dark squares per window
 const int Configs  = 6561;           // 3^8
-const int KingRows = 100;            // own king 0..49, opponent king 50..99
-const int Men_Max  = 20;
+const int Board    = 72;             // dark squares
+const int KingRows = 2 * Board;      // own king 0..71, opponent king 72..143
+const int Men_Max  = 30;
 const int King_Cap = 7;              // kings beyond this count as 7
 const int Mat_Size = (Men_Max + 1) * (King_Cap + 1) * (Men_Max + 1) * (King_Cap + 1);
 const int Wolf_Size  = 16;           // own count (0..3) * 4 + opponent count (0..3)
-const int Promo_Size = 20;           // men one or two steps from promotion
-const int Max_Kings  = 40;
-const int Max_Promo  = 40;
+const int Promo_Size = 24;           // men one or two steps from promotion (12 + 12)
+const int Max_Kings  = 60;
+const int Max_Promo  = 48;
 
-// position as seen by the evaluation: Scan bit masks, side to move, king-restriction counters
+// position as seen by the evaluation: bit masks in the 77-slot layout, side to move, king-restriction counters
 
 struct RawPos {
-   uint64_t wm = 0, bm = 0, wk = 0, bk = 0;
+   u128 wm = 0, bm = 0, wk = 0, bk = 0;
    int turn = 0;       // 0 = White to move, 1 = Black to move
    int count[2] = {0, 0};
 };
@@ -65,6 +66,11 @@ struct Features {
 
 void init ();                                          // build tables (call once)
 void extract (const RawPos & p, Features & f);
+
+// the window squares: view-dense squares of window w, increasing (used by the transfer tool)
+int  window_square (int w, int k);
+int  window_start_row (int w);
+int  window_start_col (int w);
 
 // the network
 
@@ -86,25 +92,6 @@ Net * net_new ();                                      // allocated, zeroed
 void  net_init_material (Net & net);                   // material-only start values
 bool  net_load (Net & net, const std::string & file_name, std::string & error);
 bool  net_save (const Net & net, const std::string & file_name);
-
-// training samples: one position, label from a search, result of the game
-
-#pragma pack(push, 1)
-struct Sample {
-   uint64_t wm, bm, wk, bk;
-   uint8_t  turn;
-   uint8_t  count[2];
-   int8_t   result;   // game result for the side to move: +1 win, 0 draw, -1 loss
-   int16_t  score;    // search score for the side to move, in Scan units (100 = one man)
-};
-#pragma pack(pop)
-
-inline RawPos to_raw (const Sample & s) {
-   RawPos p;
-   p.wm = s.wm; p.bm = s.bm; p.wk = s.wk; p.bk = s.bk;
-   p.turn = s.turn; p.count[0] = s.count[0]; p.count[1] = s.count[1];
-   return p;
-}
 
 } // namespace nn
 
